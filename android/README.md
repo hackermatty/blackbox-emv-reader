@@ -13,7 +13,10 @@ contactless purchase (SELECT PPSE → SELECT AID → GET PROCESSING OPTIONS
 → READ RECORDs → GENERATE AC explained), with an editable simulated
 amount, each command/response shown as APDU hex plus a plain-English
 breakdown and decoded TLV. The web prototype in `../index.html` mirrors
-the same simulator.
+the same simulator. It also has a manual **gift card balance checker**
+helper for shopping-centre / supermarket gift cards (printed numbers,
+no chip): local format check with masked summary, then a plain link to
+the retailer's official balance page to type into yourself.
 
 ## Safety boundary (built in, non-negotiable)
 
@@ -38,8 +41,15 @@ the same simulator.
   AC step is explained, not performed — a real cryptogram needs the
   card's secret key, which never leaves the card, and that is why a
   read card cannot be cloned.
+- **Gift card checker is manual-only.** Typed gift card numbers/PINs
+  are format-checked locally and shown masked (last 4 only). They are
+  never stored, logged, transmitted or pre-filled into the retailer's
+  page (no URL parameters), and no balance check is automated or
+  scraped. There is deliberately no copy-number button (clipboard
+  contents can be read by other apps). Tap Clear to wipe the fields.
 - Only permission requested: **NFC**. No internet, no storage, nothing
-  leaves the phone.
+  leaves the phone. (Opening the retailer's page hands a plain link
+  to the phone's browser, which needs no permission.)
 - Use it only on cards and tags you own or are authorised to test.
 
 ## Install the APK (plain English)
@@ -108,8 +118,12 @@ $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager \
   masking, human-readable explanations
 - `src/com/blackbox/emvreader/EmvTags.java` — EMV tag dictionary and
   status-word table (ported from the web prototype in `../index.html`)
+- `src/com/blackbox/emvreader/GiftCard.java` — gift card format
+  helper + official retailer links (pure Java, no storage/network)
 - `src/com/blackbox/emvreader/Simulator.java` — fictional test-card
   transaction simulator (pure software, no NFC; see safety boundary)
+- `test/com/blackbox/emvreader/GiftCardTest.java` — plain-JVM checks
+  for gift card validation/masking (fake numbers only)
 - `test/com/blackbox/emvreader/SimulatorTest.java` — plain-JVM checks
   for simulator decoding/masking (not shipped in the APK; run
   instructions in the file header)
@@ -124,3 +138,38 @@ $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager \
   profile; the report says so plainly when that happens.
 - Not tested on physical hardware from the build machine — first tap on
   the phone is the real test.
+
+## Gift card balance checker (manual helper)
+
+Shopping-centre / supermarket gift cards have printed numbers and a
+magstripe, no chip — so there is nothing to tap. The checker section
+(in both the Android app and the web prototype) is a manual helper:
+
+1. Pick the retailer.
+2. Type the printed card number (and PIN/access code if printed) to
+   check its format locally: digit count, typical length for that
+   retailer, and a Luhn checksum typo warning (some gift cards do not
+   use Luhn, so it only ever warns, never blocks). The summary shows
+   the number masked, last 4 digits only.
+3. Tap **Open official balance check** and type the details into the
+   retailer's own page yourself, in your browser.
+
+Official pages linked (verified 2026-12-12; retailers may move them —
+if a link dies, go to the retailer's own website rather than trusting
+a third-party "balance checker" site):
+
+- Coles Group: https://www.giftcards.com.au/CheckBalance
+  (17-digit number + 4-digit access PIN)
+- Woolworths Group: https://giftcards.woolworths.com.au/check-balance
+  (card number + access code; showing a temporary outage notice on
+  2026-12-12)
+- Westfield: https://www.westfield.com.au/giftcards
+  (card number + reference number, not a PIN)
+
+Boundary: the app never stores, logs or transmits the gift card
+number or PIN, never pre-fills the retailer's form (no URL
+parameters), and never automates or scrapes a balance check. There
+is deliberately no "copy number" button, because clipboard contents
+can be read by other apps. Tap **Clear** when done to wipe the
+fields. Opening the retailer's page uses a normal browser link, so
+the Android app still needs no internet permission.

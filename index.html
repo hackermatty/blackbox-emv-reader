@@ -36,6 +36,23 @@ pre{white-space:pre-wrap;word-break:break-word;background:#050705;border:1px sol
 <pre id="simOut">Ready. Set an amount, then tap Start simulation.</pre>
 </div>
 
+
+<div class="card">
+<h2 style="font-size:17px;margin-top:0">Gift card balance checker (manual — nothing stored or sent)</h2>
+<p class="sub">For shopping centre / supermarket gift cards with printed numbers and no chip. Pick the retailer, type the number to check its format on this device only, then open the retailer's official balance page and type the details in there yourself. This page never stores, logs or transmits the number or PIN, and never checks a balance for you. Links verified 2026-12-12; retailers may move their pages.</p>
+<button class="ghost" onclick="giftPick(0)">Coles Group</button>
+<button class="ghost" onclick="giftPick(1)">Woolworths Group</button>
+<button class="ghost" onclick="giftPick(2)">Westfield</button>
+<label for="giftNumber">Gift card number (printed on the card)</label>
+<input id="giftNumber" inputmode="numeric" autocomplete="off" placeholder="Printed card number">
+<label for="giftPin">PIN / access code (if printed on the card)</label>
+<input id="giftPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Short code on the card">
+<button onclick="giftCheck()">Check number format (on this device only)</button>
+<button class="ghost" onclick="giftOpen()">Open official balance check</button>
+<button class="ghost" onclick="giftClear()">Clear number and PIN</button>
+<pre id="giftOut">Pick a retailer above.</pre>
+</div>
+
 <div class="card">
 <h2 style="font-size:17px;margin-top:0">NFC tag read / write (your own tags)</h2>
 <p class="sub">Uses Web NFC where the browser supports it (Chrome on Android, secure page). This reads and writes plain NDEF tags you own. Browsers cannot talk EMV APDU to payment cards — that needs a native Android build using IsoDep, which is the next step if you want live card taps.</p>
@@ -301,6 +318,71 @@ function simAll(){
   simLog=simState.intro+"\n"+simState.steps.join("\n");
   document.getElementById("simOut").textContent=simLog;
 }
+
+// ---- Gift card balance checker: manual, local-only format helper.
+// Nothing typed here is stored, logged or transmitted. The official
+// retailer page is opened plain (no number/PIN in the URL) and the
+// user types the details there themselves.
+const GIFT_RETAILERS=[
+{name:"Coles Group (Coles, Kmart, Target, Myer)",url:"https://www.giftcards.com.au/CheckBalance",typical:17,note:"Official Coles Group page. It asks for the 17-digit card number and the 4-digit access PIN printed on the card."},
+{name:"Woolworths Group (Woolworths, BIG W, Dan Murphy's, BWS)",url:"https://giftcards.woolworths.com.au/check-balance",typical:19,note:"Official Woolworths Group page. It asks for the card number and access code. (On 2026-12-12 this page was showing a temporary outage notice — try again later, or ask in store.)"},
+{name:"Westfield (shopping centre gift card)",url:"https://www.westfield.com.au/giftcards",typical:0,note:"Official Westfield page. It asks for the gift card number and the reference number (not a PIN)."}
+];
+let giftRetailer=0;
+function giftDigits(v){return (v||"").replace(/[^0-9]/g,"");}
+function giftMasked(d){
+  if(!d)return "(nothing entered)";
+  if(d.length<=4)return "••••";
+  const hidden=d.length-4;let out="";
+  for(let i=0;i<hidden;i++){if(i>0&&i%4===0)out+=" ";out+="•";}
+  if(hidden%4!==0)out+=" ";
+  return out+d.slice(hidden);
+}
+function giftLuhn(d){
+  if(d.length<2)return false;
+  let sum=0,dbl=false;
+  for(let i=d.length-1;i>=0;i--){let n=d.charCodeAt(i)-48;if(dbl){n*=2;if(n>9)n-=9;}sum+=n;dbl=!dbl;}
+  return sum%10===0;
+}
+function giftPick(i){
+  giftRetailer=i;
+  document.getElementById("giftOut").textContent=GIFT_RETAILERS[i].note+"\nOfficial page: "+GIFT_RETAILERS[i].url;
+}
+function giftCheck(){
+  const r=GIFT_RETAILERS[giftRetailer];
+  const d=giftDigits(document.getElementById("giftNumber").value);
+  const pin=giftDigits(document.getElementById("giftPin").value);
+  const lines=["Card: "+giftMasked(d)];
+  if(!d){lines.push("No card number entered yet. Type the printed number from the card (spaces are fine).");}
+  else{
+    lines.push("Digits entered: "+d.length);
+    if(r.typical>0){
+      lines.push(d.length===r.typical
+        ?"Length matches a typical "+r.name+" card ("+r.typical+" digits)."
+        :"Heads up: "+r.name+" cards are usually "+r.typical+" digits. Double-check you typed the whole number — but some card types differ, so this is only a warning.");
+    }else if(d.length<12||d.length>19){
+      lines.push("Heads up: most gift card numbers are 12-19 digits. Double-check the number — this is only a warning.");
+    }else{lines.push("Length looks plausible for a gift card number.");}
+    lines.push(giftLuhn(d)
+      ?"Checksum (Luhn) passes — no obvious typo."
+      :"Checksum (Luhn) does not pass. That can mean a typo, but some gift cards don't use this checksum at all, so it does not prove the number is wrong.");
+    lines.push(pin
+      ?"PIN/access code entered ("+pin.length+" digits, hidden). It is not stored or sent anywhere."
+      :"No PIN/access code entered. Most official pages ask for the short code printed on the card as well.");
+    lines.push("Next: tap \"Open official balance check\", then type the number and code into the retailer's own page yourself. This page never sends them anywhere. Tap Clear when you are done so the number is wiped from the screen.");
+  }
+  document.getElementById("giftOut").textContent=lines.join("\n");
+}
+function giftOpen(){
+  // Plain link only: no number/PIN in the URL or anywhere else.
+  window.open(GIFT_RETAILERS[giftRetailer].url,"_blank","noopener");
+}
+function giftClear(){
+  document.getElementById("giftNumber").value="";
+  document.getElementById("giftPin").value="";
+  document.getElementById("giftOut").textContent="Cleared. Nothing was stored or sent.";
+}
+
 async function nfcRead(){
   const o=document.getElementById("nfcOut");
   if(!("NDEFReader" in window)){o.textContent="Web NFC is not available in this browser. Open this page in Chrome on Android over a secure connection, or use the native build for live taps.";return}

@@ -15,6 +15,7 @@ import android.nfc.Tag;
 import android.nfc.tech.IsoDep;
 import android.nfc.tech.Ndef;
 import android.nfc.tech.NdefFormatable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
@@ -40,6 +41,10 @@ import java.util.Arrays;
  * writing it does is plain text onto blank NDEF tags you own.
  * The test-card simulator is pure in-app software with fictional
  * data: it transmits nothing over NFC and accepts no card data.
+ * The gift card checker is manual and local only: it checks the
+ * format of a typed number, stores/sends nothing, and opens the
+ * retailer's official balance page in the browser for the user to
+ * type into themselves.
  */
 public class MainActivity extends Activity implements NfcAdapter.ReaderCallback {
 
@@ -56,6 +61,10 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
     private EditText hexInput;
     private EditText ndefInput;
     private EditText simAmountInput;
+    private EditText giftNumberInput;
+    private EditText giftPinInput;
+    private TextView giftStatus;
+    private int giftRetailer = 0;
     private Simulator simulator;
     private int simStepShown = 0;
     private final StringBuilder simLog = new StringBuilder();
@@ -177,6 +186,53 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         root.addView(button("Start simulation", true, v -> startSimulation()));
         root.addView(button("Next step", false, v -> nextSimulationStep()));
         root.addView(button("Run all steps", false, v -> runAllSimulation()));
+
+
+        root.addView(text("Gift card balance checker (manual — nothing stored or sent)", 15, TXT, true));
+        root.addView(text("For shopping centre / supermarket gift cards with printed numbers "
+                + "and no chip. Pick the retailer, type the number to check its format, "
+                + "then open the retailer's official balance page and type the details "
+                + "in there yourself. This app never stores, logs or transmits the "
+                + "number or PIN, and never checks a balance for you.", 13, MUT, false));
+        for (int i = 0; i < GiftCard.RETAILERS.length; i++) {
+            final int idx = i;
+            root.addView(button(GiftCard.RETAILERS[i].name, false, v -> {
+                giftRetailer = idx;
+                giftStatus.setText(GiftCard.RETAILERS[idx].note
+                        + "\nOfficial page: " + GiftCard.RETAILERS[idx].url);
+            }));
+        }
+        giftNumberInput = input("Gift card number (printed on the card)", false);
+        giftNumberInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        root.addView(giftNumberInput);
+        giftPinInput = input("PIN / access code (if printed on the card)", false);
+        giftPinInput.setInputType(InputType.TYPE_CLASS_NUMBER
+                | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        root.addView(giftPinInput);
+        giftStatus = text(GiftCard.RETAILERS[0].note
+                + "\nOfficial page: " + GiftCard.RETAILERS[0].url, 13, MUT, false);
+        root.addView(giftStatus);
+        root.addView(button("Check number format (on this phone only)", true, v ->
+                giftStatus.setText(GiftCard.feedback(
+                        GiftCard.RETAILERS[giftRetailer],
+                        giftNumberInput.getText().toString(),
+                        giftPinInput.getText().toString()))));
+        root.addView(button("Open official balance check in browser", false, v -> {
+            // Plain link to the retailer's page: no number/PIN is put
+            // in the URL or anywhere else. The user types it there.
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse(GiftCard.RETAILERS[giftRetailer].url)));
+            } catch (Exception e) {
+                Toast.makeText(this, "No browser found. Official page: "
+                        + GiftCard.RETAILERS[giftRetailer].url, Toast.LENGTH_LONG).show();
+            }
+        }));
+        root.addView(button("Clear gift card number and PIN", false, v -> {
+            giftNumberInput.setText("");
+            giftPinInput.setText("");
+            giftStatus.setText("Cleared. Nothing was stored or sent.");
+        }));
 
         root.addView(text("Paste a raw EMV response (hex)", 15, TXT, true));
         hexInput = input("e.g. 6F1A840E325041592E5359532E4444463031A5088801025F2D02656E9000", true);
