@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BLACKBOX EMV / NFC Reader</title>
+<style>
+:root{color-scheme:dark;--bg:#070a07;--panel:#10160f;--line:#2b3d28;--txt:#e8f5e3;--mut:#9db894;--acc:#7dff5e;--warn:#ffd75e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,sans-serif;padding:16px;max-width:900px;margin:auto}
+h1{font-size:22px;letter-spacing:.08em}h1 span{color:var(--acc)} .sub{color:var(--mut);font-size:14px;line-height:1.5}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin:14px 0}
+textarea,input{width:100%;background:#050705;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:12px;font-family:ui-monospace,monospace;font-size:14px}
+textarea{min-height:110px}button{background:var(--acc);color:#061106;border:0;border-radius:10px;padding:12px 16px;font-weight:700;margin:8px 8px 0 0;cursor:pointer}
+button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+pre{white-space:pre-wrap;word-break:break-word;background:#050705;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px;line-height:1.55;max-height:60vh;overflow:auto}
+.warn{color:var(--warn);font-size:13px;line-height:1.5}label{font-size:13px;color:var(--mut);display:block;margin:10px 0 6px}
+</style></head><body>
+<h1>BLACKBOX <span>EMV / NFC READER</span></h1>
+<p class="sub">Maximum response, human readable. Paste a raw EMV APDU response (hex) and it breaks down every TLV tag, length, value, meaning and status word. Card numbers and track data are masked automatically. Nothing leaves this device.</p>
+
+<div class="card">
+<label for="hex">Raw EMV response hex</label>
+<textarea id="hex" placeholder="e.g. 6F1A840E325041592E5359532E4444463031A5088801025F2D02656E9000"></textarea>
+<button onclick="parse()">Decode response</button>
+<button class="ghost" onclick="sample()">Load sample</button>
+<button class="ghost" onclick="copyOut()">Copy report</button>
+<pre id="out">Ready. Paste a response, or load the sample.</pre>
+</div>
+
+<div class="card">
+<h2 style="font-size:17px;margin-top:0">Simulate a test card (fictional — no NFC)</h2>
+<p class="sub">Walk through a made-up contactless purchase step by step: SELECT, processing options, records, and the cryptogram step explained. Entirely in this page with invented test data — nothing is transmitted, and it cannot clone or emulate a real card. The fictional card number is masked, same as a real one.</p>
+<label for="simAmount">Simulated amount (AUD)</label>
+<input id="simAmount" value="25.00" inputmode="decimal">
+<button onclick="simStart()">Start simulation</button>
+<button class="ghost" onclick="simNext()">Next step</button>
+<button class="ghost" onclick="simAll()">Run all steps</button>
+<pre id="simOut">Ready. Set an amount, then tap Start simulation.</pre>
+</div>
+
+<div class="card">
+<h2 style="font-size:17px;margin-top:0">NFC tag read / write (your own tags)</h2>
+<p class="sub">Uses Web NFC where the browser supports it (Chrome on Android, secure page). This reads and writes plain NDEF tags you own. Browsers cannot talk EMV APDU to payment cards — that needs a native Android build using IsoDep, which is the next step if you want live card taps.</p>
+<button onclick="nfcRead()">Scan NFC tag</button>
+<label for="ndefText">Text to write to a blank tag</label>
+<input id="ndefText" placeholder="BLACKBOX X1 test tag">
+<button class="ghost" onclick="nfcWrite()">Write text to tag</button>
+<pre id="nfcOut">NFC idle.</pre>
+</div>
+
+<p class="warn">Safety boundary built in: this tool reads and explains. It does not write to, clone or emulate payment cards, and it masks PAN / track data in every report. Use it only on cards and tags you own or are authorised to test.</p>
+
+<script>
+const TAGS={
+"6F":"File Control Information (FCI) template","84":"Dedicated File (DF) name / AID","A5":"FCI proprietary template","88":"Short File Identifier (SFI)",
+"5F2D":"Language preference","50":"Application label","87":"Application priority indicator","9F38":"Processing Options Data Object List (PDOL)",
+"BF0C":"FCI issuer discretionary data","61":"Application template","4F":"Application Identifier (AID)","77":"Response message template (format 2)",
+"80":"Response message template (format 1)","82":"Application Interchange Profile (AIP)","94":"Application File Locator (AFL)",
+"57":"Track 2 equivalent data (masked)","5A":"Application Primary Account Number / PAN (masked)","5F20":"Cardholder name",
+"5F24":"Application expiration date","5F25":"Application effective date","5F28":"Issuer country code","5F34":"PAN sequence number",
+"9F26":"Application cryptogram","9F27":"Cryptogram information data","9F36":"Application Transaction Counter (ATC)",
+"9F10":"Issuer application data","9F37":"Unpredictable number","9F02":"Amount, authorised","9F03":"Amount, other",
+"9F1A":"Terminal country code","95":"Terminal Verification Results (TVR)","5F2A":"Transaction currency code",
+"9A":"Transaction date","9C":"Transaction type","9F6E":"Form factor / third-party data","9F6C":"Card transaction qualifiers",
+"9F66":"Terminal transaction qualifiers","8E":"Cardholder Verification Method (CVM) list","8C":"Card Risk Management Data Object List 1 (CDOL1)",
+"8D":"Card Risk Management Data Object List 2 (CDOL2)","8F":"Certification Authority public key index","90":"Issuer public key certificate",
+"92":"Issuer public key remainder","93":"Signed static application data","9F32":"Issuer public key exponent",
+"9F46":"ICC public key certificate","9F47":"ICC public key exponent","9F48":"ICC public key remainder",
+"9F4A":"Static data authentication tag list","9F49":"Dynamic data authentication data object list (DDOL)",
+"9F4B":"Signed dynamic application data","9F4C":"ICC dynamic number","9F4E":"Merchant name and location",
+"9F7C":"Customer exclusive data","70":"Record template","73":"Directory discretionary template","83":"Command template",
+"9F06":"Application Identifier (AID), terminal","9F07":"Application usage control","9F08":"Application version number, card",
+"9F09":"Application version number, terminal","9F0D":"Issuer action code — default","9F0E":"Issuer action code — denial",
+"9F0F":"Issuer action code — online","9F11":"Issuer code table index","9F12":"Application preferred name",
+"9F13":"Last online ATC register","9F14":"Lower consecutive offline limit","9F15":"Merchant category code",
+"9F16":"Merchant identifier","9F17":"PIN try counter","9F1B":"Terminal floor limit","9F1C":"Terminal identification",
+"9F1D":"Terminal risk management data","9F1E":"Interface device serial number","9F1F":"Track 1 discretionary data (masked)",
+"9F21":"Transaction time","9F22":"CA public key index, terminal","9F23":"Upper consecutive offline limit",
+"9F24":"Payment account reference (PAR)","9F25":"Last 4 digits of PAN","9F29":"Extended selection",
+"9F33":"Terminal capabilities","9F34":"CVM results","9F35":"Terminal type","9F39":"POS entry mode",
+"9F40":"Additional terminal capabilities","9F41":"Transaction sequence counter","9F42":"Application currency code",
+"9F43":"Application currency exponent","9F44":"Application currency exponent","9F45":"Data authentication code",
+"9F4D":"Log entry","9F4F":"Log format","9F50":"Offline accumulator balance","9F51":"Application currency code",
+"9F52":"Application default action","9F53":"Consecutive transaction counter limit","9F54":"Cumulative total transaction amount limit",
+"9F55":"Geographic indicator","9F56":"Issuer authentication indicator","9F57":"Issuer country code",
+"9F58":"Consecutive transaction counter limit","9F59":"Consecutive transaction counter upper limit",
+"9F5A":"Application programme identifier","9F5B":"Issuer script results","9F5C":"Cumulative total transaction amount upper limit",
+"9F5D":"Available offline spending amount","9F5E":"Consecutive transaction counter upper limit","9F5F":"Offline balance",
+"9F60":"CVC3 (track 1)","9F61":"CVC3 (track 2)","9F62":"PCVC3 (track 1)","9F63":"PUNATC (track 1)",
+"9F64":"NATC (track 1)","9F65":"PCVC3 (track 2)","9F66":"Terminal transaction qualifiers","9F67":"MSD offset",
+"9F68":"Card additional processes","9F69":"Card authentication related data","9F6A":"Unpredictable number (numeric)",
+"9F6B":"Track 2 data (masked)","9F6D":"Mag-stripe application version","9F6F":"DS slot management control",
+"9F70":"Protected data envelope 1","9F71":"Protected data envelope 2","9F72":"Protected data envelope 3",
+"9F73":"Protected data envelope 4","9F74":"Protected data envelope 5","9F75":"Cumulative total transaction amount limit (dual currency)",
+"9F76":"Secondary application currency code","9F77":"VLP funds limit","9F78":"VLP single transaction limit",
+"9F79":"VLP available funds","9F7A":"VLP terminal support indicator","9F7B":"VLP terminal transaction limit",
+"9F7D":"DS summary 1","9F7E":"Mobile support indicator","9F7F":"DS unsteady data"
+};
+const SW={"9000":"Success — command completed normally","6700":"Wrong length","6982":"Security status not satisfied","6983":"Authentication method blocked","6985":"Conditions of use not satisfied","6A82":"File or application not found","6A86":"Incorrect P1/P2 parameters","6A88":"Referenced data not found","6D00":"Instruction not supported","6E00":"Class not supported","6F00":"No precise diagnosis","6300":"Authentication failed / no information given","6400":"State of non-volatile memory unchanged","6500":"State of non-volatile memory changed","6600":"Security-related issue","6800":"Functions in CLA not supported","6900":"Command not allowed","6A00":"Wrong parameters P1/P2","6B00":"Wrong parameters P1/P2","6C00":"Wrong Le length — see SW2 for correct length","6100":"More data available — use GET RESPONSE"};
+function cleanHex(s){return s.replace(/0x/gi,"").replace(/[^0-9a-fA-F]/g,"").toUpperCase()}
+function bytes(h){const b=[];for(let i=0;i<h.length;i+=2)b.push(parseInt(h.substr(i,2),16));return b}
+function hexOf(b){return b.map(x=>x.toString(16).padStart(2,"0")).join("").toUpperCase()}
+function asciiOf(b){return b.map(x=>x>=32&&x<127?String.fromCharCode(x):".").join("")}
+function mask(tag,b){
+  const h=hexOf(b);
+  if(tag==="5A"||tag==="57"||tag==="9F6B"||tag==="9F1F"){
+    const digits=h.replace(/F+$/,"");
+    return "MASKED  •••• •••• •••• "+digits.slice(-4)+"  ("+digits.length+" digits, full value hidden)";
+  }
+  return null;
+}
+function explain(tag,b){
+  const h=hexOf(b),a=asciiOf(b);
+  if(tag==="84"||tag==="4F"||tag==="9F06"){
+    const known={"A0000000031010":"Visa Credit/Debit","A0000000032010":"Visa Electron","A0000000041010":"Mastercard Credit/Debit","A0000000043060":"Maestro","A000000025010801":"American Express","A0000000651010":"JCB","A000000333010101":"UnionPay Credit","A000000333010102":"UnionPay Debit","A0000001523010":"Discover","325041592E5359532E4444463031":"PPSE directory (2PAY.SYS.DDF01)","315041592E5359532E4444463031":"PSE directory (1PAY.SYS.DDF01)"};
+    return (known[h]?known[h]+" — ":"")+"AID "+h;
+  }
+  if(tag==="50"||tag==="9F12"||tag==="5F20"||tag==="5F2D")return '"'+a.trim()+'"';
+  if(tag==="5F24"||tag==="5F25"&&h.length===6)return "20"+h.substr(0,2)+"-"+h.substr(2,2)+"-"+h.substr(4,2);
+  if(tag==="82"){const bits=[];const v=(b[0]<<8)|(b[1]||0);
+    if(v&0x4000)bits.push("offline static data authentication");if(v&0x2000)bits.push("offline dynamic data authentication");
+    if(v&0x1000)bits.push("cardholder verification supported");if(v&0x0800)bits.push("terminal risk management to be performed");
+    if(v&0x0400)bits.push("issuer authentication supported");if(v&0x0200)bits.push("on-device CVM supported");
+    if(v&0x0100)bits.push("combined DDA / cryptogram generation");
+    return bits.length?bits.join(", "):"no AIP features flagged";}
+  if(tag==="94"){const recs=[];for(let i=0;i+3<b.length;i+=4)recs.push("SFI "+(b[i]>>3)+", records "+b[i+1]+"–"+b[i+2]+", "+b[i+3]+" offline-auth record(s)");return recs.join("; ")}
+  if(tag==="9F27"){const m={0:"AAC — transaction declined offline",64:"TC — approved offline",128:"ARQC — go online for authorisation",192:"RFU"};return m[b[0]&0xC0]||("cryptogram type byte "+h)}
+  if(tag==="88")return "SFI "+b[0];
+  if(tag==="87")return "priority "+(b[0]&0x0F)+((b[0]&0x80)?", confirmation required":"");
+  if(tag==="5F28"||tag==="9F1A"||tag==="5F2A"||tag==="9F42")return h==="0036"?"Australia / AUD (036)":"numeric code "+h.replace(/^0+/,"");
+  if(tag==="9F38"||tag==="8C"||tag==="8D"){
+    const items=[];let i=0;
+    while(i<b.length){const start=i;let t=b[i++].toString(16).padStart(2,"0").toUpperCase();
+      if((b[start]&0x1F)===0x1F){while(i<b.length){const x=b[i++];t+=x.toString(16).padStart(2,"0").toUpperCase();if(!(x&0x80))break}}
+      if(i>=b.length)break;const l=b[i++];
+      items.push(t+(TAGS[t]?" "+TAGS[t]:"")+" ("+l+" bytes)");}
+    return "card wants: "+items.join("; ");}
+  if(tag==="8E")return "cardholder verification rules (amount thresholds + CVM codes)";
+  if(tag==="9F26")return "one-off cryptogram proving the real card was present";
+  if(tag==="9F36")return b.length===2?"transaction counter = "+((b[0]<<8)|b[1]):"";
+  if(tag==="5F34")return "card sequence number "+b[0];
+  if(tag==="8F")return "CA public key index "+b[0];
+  if(tag==="9F10")return "issuer data for the bank to check the transaction";
+  if(/^[\x20-\x7E]+$/.test(a)&&a.trim().length>2)return '"'+a.trim()+'"';
+  return "";
+}
+function parseTLV(b,start,end,depth,lines){
+  let i=start;
+  while(i<end){
+    if(b[i]===0x00||b[i]===0xFF){i++;continue}
+    const tagStart=i;let tag=b[i++].toString(16).padStart(2,"0").toUpperCase();
+    const constructed=(b[tagStart]&0x20)!==0;
+    if((b[tagStart]&0x1F)===0x1F){while(i<end){const x=b[i++];tag+=x.toString(16).padStart(2,"0").toUpperCase();if(!(x&0x80))break}}
+    if(i>=end){lines.push("  ".repeat(depth)+"⚠ Tag "+tag+" has no length byte — response truncated");break}
+    let len=b[i++];
+    if(len&0x80){const n=len&0x7F;len=0;for(let k=0;k<n&&i<end;k++)len=(len<<8)|b[i++]}
+    const val=b.slice(i,Math.min(i+len,end));
+    const name=TAGS[tag]||"Unknown / proprietary tag";
+    const masked=mask(tag,val);
+    const shown=masked||(constructed?"(template — contents decoded below)":hexOf(val));
+    const exp=masked?"":explain(tag,val);
+    lines.push("  ".repeat(depth)+"• "+tag+"  "+name);
+    lines.push("  ".repeat(depth)+"    length: "+len+" byte(s)"+(val.length<len?"  ⚠ only "+val.length+" present — truncated":""));
+    lines.push("  ".repeat(depth)+"    value:  "+(shown||"(empty)"));
+    if(exp)lines.push("  ".repeat(depth)+"    means:  "+exp);
+    if(constructed&&val.length)parseTLV(val,0,val.length,depth+1,lines);
+    i+=len;
+  }
+}
+function decodeLines(b){
+  const lines=[];
+  let body=b;
+  if(b.length>=2){
+    const sw=hexOf(b.slice(-2));
+    lines.push("Status word: "+sw+" — "+(SW[sw]||(sw.startsWith("61")?"More data available ("+parseInt(sw.substr(2),16)+" bytes) — GET RESPONSE":sw.startsWith("6C")?"Wrong Le — retry with Le = "+sw.substr(2):"see ISO 7816 status table")));
+    body=b.slice(0,-2);
+  }
+  if(body.length)parseTLV(body,0,body.length,0,lines);else lines.push("(no data body — status word only)");
+  return lines;
+}
+function parse(){
+  const h=cleanHex(document.getElementById("hex").value);
+  const out=document.getElementById("out");
+  if(!h||h.length%2){out.textContent="Paste an even-length hex response first.";return}
+  const b=bytes(h);const lines=[];
+  lines.push("BLACKBOX EMV RESPONSE REPORT");
+  lines.push("Total: "+b.length+" bytes");
+  const decoded=decodeLines(b);
+  lines.push(decoded[0]);
+  lines.push("");
+  lines.push("Decoded data:");
+  lines.push.apply(lines,decoded.slice(1));
+  out.textContent=lines.join("\n");
+}
+function sample(){
+  document.getElementById("hex").value="6F38840E325041592E5359532E4444463031A526BF0C2361214F07A00000000310105004564953418701019F380C9F66049F02069F1A029F37049000";
+  parse();
+}
+function copyOut(){navigator.clipboard&&navigator.clipboard.writeText(document.getElementById("out").textContent)}
+// ---- EMV test-card simulator: fictional data only, pure in-page software.
+// Nothing is transmitted over NFC, no real card data is accepted as input
+// (only the simulated amount), and the fictional PAN/track are masked and
+// redacted in every output, exactly like a real card.
+const SIM_PAN="4111111111111111";
+const SIM_TRACK2=SIM_PAN+"D30122010000000F";
+const SIM_AID="A0000000031010";
+function asciiHex(s){return s.split("").map(c=>c.charCodeAt(0).toString(16).padStart(2,"0")).join("").toUpperCase()}
+function tlvHex(tag,valHex){const n=valHex.length/2;const len=n<0x80?n.toString(16).padStart(2,"0").toUpperCase():"81"+n.toString(16).padStart(2,"0").toUpperCase();return tag+len+valHex}
+function tlvAscii(tag,s){return tlvHex(tag,asciiHex(s))}
+function simDisplayHex(h){return h.split(SIM_TRACK2).join("XXXXXXXXXXXXXXXXXXXXXXXXXXXX1111").split(SIM_PAN).join("XXXXXXXXXXXX1111")}
+function simParseAmount(text){
+  const t=String(text||"").trim().replace(/\$/g,"").replace(/,/g,"").replace(/ /g,"");
+  if(!/^\d{1,7}(\.\d{1,2})?$/.test(t))throw new Error("Amount must look like 25 or 25.50 (dollars and cents).");
+  const parts=t.split(".");const dollars=parseInt(parts[0],10);
+  const cents=parts[1]?parseInt(parts[1],10)*(parts[1].length===1?10:1):0;
+  const total=dollars*100+cents;
+  if(total<=0)throw new Error("Amount must be more than $0.00.");
+  return total;
+}
+function simBuild(amountText){
+  const cents=simParseAmount(amountText);
+  const amountDisp="$"+Math.floor(cents/100)+"."+String(cents%100).padStart(2,"0")+" AUD";
+  const amountBcd=String(cents).padStart(12,"0");
+  const now=new Date();
+  const yy=String(now.getFullYear()%100).padStart(2,"0"),mm=String(now.getMonth()+1).padStart(2,"0"),dd=String(now.getDate()).padStart(2,"0");
+  const dateHex=yy+mm+dd,dateDisp="20"+yy+"-"+mm+"-"+dd;
+  let unHex="";
+  if(window.crypto&&crypto.getRandomValues){const u=new Uint8Array(4);crypto.getRandomValues(u);unHex=hexOf(Array.from(u));}
+  else{for(let i=0;i<4;i++)unHex+=Math.floor(Math.random()*256).toString(16).padStart(2,"0").toUpperCase();}
+  const intro="SIMULATED TEST CARD — FICTIONAL DATA ONLY\n"
+    +"This walks through a made-up contactless purchase entirely inside the app.\n"
+    +"Nothing is sent over NFC, no real card is involved, and the card number,\n"
+    +"name and cryptogram below are invented test values (number shown masked,\n"
+    +"same as a real card). Tap \"Next step\" to walk the exchange one command\n"
+    +"at a time, exactly as a shop terminal and a card would talk.\n";
+  function step(n,title,plain,cmd,breakdown,resp){
+    return "---- STEP "+n+" of 7: "+title+" ----\n"+plain+"\n\n"
+      +"Terminal sends (simulated command APDU):\n  "+simDisplayHex(cmd)+"\n"+breakdown+"\n\n"
+      +"Test card replies (simulated response, card number redacted):\n  "+simDisplayHex(resp)+"\n\n"
+      +"Decoded:\n"+decodeLines(bytes(resp)).join("\n")+"\n";
+  }
+  const ppseHex=asciiHex("2PAY.SYS.DDF01");
+  const pdol="9F6604"+"9F0206"+"9F1A02"+"5F2A02"+"9A03"+"9C01"+"9F3704";
+  const pdolData="36000000"+amountBcd+"0036"+"0036"+dateHex+"00"+unHex;
+  const cdol1="9F0206"+"9F0306"+"9505"+"9A03"+"9C01"+"5F2A02"+"9F3704";
+  const cdol1Data=amountBcd+"000000000000"+"0000000000"+dateHex+"00"+"0036"+unHex;
+  const dummyCryptogram="DEADDEADDEADDEAD";
+  const steps=[];
+  steps.push(step(1,"SELECT PPSE — \"what payment apps are on this card?\"",
+    "The terminal first asks the card's contactless directory (the PPSE,\n\"2PAY.SYS.DDF01\") which payment applications it holds. Our fictional\ntest card lists one: a Visa-style test application, priority 1.",
+    "00A404000E"+ppseHex+"00",
+    "  00 A4        SELECT command\n  04 00        select by name, first/only occurrence\n  0E           14 bytes of data follow\n  "+ppseHex+"\n               ASCII for \"2PAY.SYS.DDF01\"\n  00           Le: send back up to 256 bytes",
+    tlvHex("6F",tlvHex("84",ppseHex)+tlvHex("A5",tlvHex("BF0C",tlvHex("61",tlvHex("4F",SIM_AID)+tlvAscii("50","TEST VISA")+tlvHex("87","01")))))+"9000"));
+  steps.push(step(2,"SELECT AID — \"open the payment application\"",
+    "The terminal picks the application by its AID ("+SIM_AID+", a\nVisa-style test AID). The card answers with its label and its PDOL:\nthe list of facts it wants about this purchase before it will proceed\n(amount, country, currency, date, and a random \"unpredictable number\"\nthe terminal makes up fresh each time).",
+    "00A4040007"+SIM_AID+"00",
+    "  00 A4        SELECT command\n  04 00        select by name, first/only occurrence\n  07           7 bytes of data follow\n  "+SIM_AID+"\n               the application identifier (AID)\n  00           Le: send back up to 256 bytes",
+    tlvHex("6F",tlvHex("84",SIM_AID)+tlvHex("A5",tlvAscii("50","TEST VISA")+tlvAscii("5F2D","en")+tlvHex("9F38",pdol)))+"9000"));
+  steps.push(step(3,"GET PROCESSING OPTIONS — \"here is the purchase, what do I read?\"",
+    "The terminal sends exactly what the PDOL asked for: "+amountDisp+", Australia/AUD,\ntoday's date ("+dateDisp+"), and a fresh random unpredictable number\n("+unHex+"). That random number matters later: it stops anyone replaying\nan old transaction, because the card's answer is tied to this number.\nThe card replies with its capabilities (AIP) and the AFL — the map of\nwhich records the terminal should read next: file 1 records 1-2,\nand file 2 record 1.",
+    "80A80000"+((pdolData.length/2+2).toString(16).padStart(2,"0").toUpperCase())+"83"+(pdolData.length/2).toString(16).padStart(2,"0").toUpperCase()+pdolData+"00",
+    "  80 A8        GET PROCESSING OPTIONS command\n  00 00        no parameters\n  "+(pdolData.length/2+2).toString(16).padStart(2,"0").toUpperCase()+"           "+(pdolData.length/2+2)+" bytes of data follow\n  83 "+(pdolData.length/2).toString(16).padStart(2,"0").toUpperCase()+"        command template wrapping the PDOL data\n  36000000     terminal transaction qualifiers\n  "+amountBcd+"  amount authorised ("+amountDisp+")\n  0036         terminal country: Australia\n  0036         currency: AUD\n  "+dateHex+"       transaction date ("+dateDisp+")\n  00           transaction type: purchase\n  "+unHex+"     unpredictable number (random, this tap only)\n  00           Le: send back up to 256 bytes",
+    tlvHex("77",tlvHex("82","5C00")+tlvHex("94","0801020010010100"))+"9000"));
+  steps.push(step(4,"READ RECORD file 1, record 1 — the card's identity details",
+    "Following the AFL map, the terminal reads the first record: the fictional\ntest card number (masked here, as always), expiry 2030-12-31, and the\ncardholder name \"TEST/CARDHOLDER\". Note what is NOT here: no PIN, and\nno secret key. These details identify the account, but on their own\nthey cannot approve a payment — that is the whole point of the chip.",
+    "00B2010C00",
+    "  00 B2        READ RECORD command\n  01           record number 1\n  0C           file (SFI) 1, read a single record\n  00           Le: send back up to 256 bytes",
+    tlvHex("70",tlvHex("57",SIM_TRACK2)+tlvHex("5A",SIM_PAN)+tlvHex("5F24","301231")+tlvAscii("5F20","TEST/CARDHOLDER")+tlvHex("5F34","01"))+"9000"));
+  steps.push(step(5,"READ RECORD file 1, record 2 — the card's rules",
+    "The second record holds the card's rulebook: how the cardholder is verified\n(CVM list — for a tap like this, usually no PIN under the contactless\nlimit), the issuer's action codes (when to decline, when to go online),\nand CDOL1 — the list of purchase facts the card will want in the final\nstep before it produces its cryptogram.",
+    "00B2020C00",
+    "  00 B2        READ RECORD command\n  02           record number 2\n  0C           file (SFI) 1, read a single record\n  00           Le: send back up to 256 bytes",
+    tlvHex("70",tlvHex("8E","000000000000000042031E03021F00")+tlvHex("9F0D","B8500C0000")+tlvHex("9F0E","0010000000")+tlvHex("9F0F","B8500C0000")+tlvHex("8C",cdol1))+"9000"));
+  steps.push(step(6,"READ RECORD file 2, record 1 — issuer details",
+    "The last record on the AFL map: issuer country and currency (Australia/AUD),\nwhat the application may be used for, its version, and issuer data the\nbank uses to check the transaction later. Still no secrets — everything\nread so far is information the card is happy to hand to any terminal.",
+    "00B2011400",
+    "  00 B2        READ RECORD command\n  01           record number 1\n  14           file (SFI) 2, read a single record\n  00           Le: send back up to 256 bytes",
+    tlvHex("70",tlvHex("5F28","0036")+tlvHex("9F42","0036")+tlvHex("9F07","FF00")+tlvHex("9F08","0096")+tlvHex("8F","01")+tlvHex("9F10","06010A03A00000"))+"9000"));
+  steps.push(step(7,"GENERATE AC — the card proves itself (simulated)",
+    "This is the step that makes chip cards un-cloneable, so read this one slowly.\nThe terminal sends the CDOL1 facts ("+amountDisp+", date, currency, and that\nsame random unpredictable number from step 3) and asks for an ARQC —\n\"go online and let the bank decide\". Inside a real card, a secret key\nthat NEVER leaves the chip mixes those facts with a transaction counter\n(ATC, here a fictional 0007 — it counts up every purchase) and produces\na one-off cryptogram. The bank, which knows the same secret, checks it.\nChange the amount, the date or the random number and the cryptogram is\nwrong. Replay an old one and the counter/random number give it away.\nThat is why everything read in steps 1-6 cannot be turned into a working\ncopy of a card: the one ingredient that matters is never readable.\nHere the cryptogram is a labelled dummy ("+dummyCryptogram+") computed from\nnothing, this command is never sent anywhere, and no real card could\never be impersonated by this simulation. A real terminal would now send\nthe ARQC to the bank online and wait for approve/decline.",
+    "80AE8000"+(cdol1Data.length/2).toString(16).padStart(2,"0").toUpperCase()+cdol1Data+"00",
+    "  80 AE        GENERATE AC command (shown for education — never sent)\n  80           P1: requesting an ARQC (online authorisation)\n  00           P2: no parameters\n  "+(cdol1Data.length/2).toString(16).padStart(2,"0").toUpperCase()+"           "+(cdol1Data.length/2)+" bytes of CDOL1 data follow\n  "+amountBcd+"  amount authorised ("+amountDisp+")\n  000000000000 amount, other (none)\n  0000000000   terminal verification results (nothing failed)\n  "+dateHex+"       transaction date ("+dateDisp+")\n  00           transaction type: purchase\n  0036         currency: AUD\n  "+unHex+"     unpredictable number (same as step 3)\n  00           Le: send back up to 256 bytes",
+    tlvHex("77",tlvHex("9F27","80")+tlvHex("9F36","0007")+tlvHex("9F26",dummyCryptogram)+tlvHex("9F10","06010A03A00000"))+"9000")
+    +"\nSimulation complete. Fictional card, fictional purchase of "+amountDisp+".\nNothing was transmitted, charged, written or stored.\n");
+  return {intro:intro,steps:steps};
+}
+let simState=null,simShown=0,simLog="";
+function simNew(){
+  try{simState=simBuild(document.getElementById("simAmount").value);}
+  catch(e){document.getElementById("simOut").textContent=e.message;simState=null;return false;}
+  simShown=0;simLog=simState.intro;return true;
+}
+function simStart(){if(simNew())simNext();}
+function simNext(){
+  if(!simState){simStart();return;}
+  if(simShown>=simState.steps.length){document.getElementById("simOut").textContent=simLog+"\nSimulation finished. Tap Start simulation to run it again (change the amount first if you like).";return;}
+  simLog+="\n"+simState.steps[simShown];simShown++;
+  document.getElementById("simOut").textContent=simLog;
+}
+function simAll(){
+  if(!simNew())return;
+  simShown=simState.steps.length;
+  simLog=simState.intro+"\n"+simState.steps.join("\n");
+  document.getElementById("simOut").textContent=simLog;
+}
+async function nfcRead(){
+  const o=document.getElementById("nfcOut");
+  if(!("NDEFReader" in window)){o.textContent="Web NFC is not available in this browser. Open this page in Chrome on Android over a secure connection, or use the native build for live taps.";return}
+  try{
+    const r=new NDEFReader();await r.scan();o.textContent="Scanning… hold a tag against the back of the phone.";
+    r.onreading=e=>{
+      const lines=["Tag serial: "+(e.serialNumber||"(not provided)")];
+      for(const rec of e.message.records){
+        let val="";
+        try{val=new TextDecoder(rec.encoding||"utf-8").decode(rec.data)}catch(_){val="(binary data)"}
+        lines.push("Record type: "+rec.recordType+"  |  media type: "+(rec.mediaType||"-"));
+        lines.push("Value: "+val);
+      }
+      o.textContent=lines.join("\n");
+    };
+    r.onreadingerror=()=>o.textContent="Could not read that tag. Try holding it still against the NFC antenna.";
+  }catch(err){o.textContent="NFC scan failed: "+err.message}
+}
+async function nfcWrite(){
+  const o=document.getElementById("nfcOut");
+  const text=document.getElementById("ndefText").value.trim();
+  if(!text){o.textContent="Type the text to write first.";return}
+  if(!("NDEFReader" in window)){o.textContent="Web NFC is not available in this browser. Open this page in Chrome on Android over a secure connection.";return}
+  try{
+    const r=new NDEFReader();o.textContent="Hold a blank/writable tag against the phone…";
+    await r.write({records:[{recordType:"text",data:text}]});
+    o.textContent="Written to tag: "+text;
+  }catch(err){o.textContent="Write failed: "+err.message+" (payment cards and locked tags cannot be written — use a blank NDEF tag you own.)"}
+}
+</script></body></html>
